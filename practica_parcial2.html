@@ -564,6 +564,307 @@ const QUIZ=[
  ['¿Qué calcula CMP.L D1,D0?',['D0 − D1, sin guardar el resultado','D1 − D0','D0 + D1','Guarda en D0'],'CMP f,d hace d − f y solo cambia las banderas.'],
  ['Si los números son sin signo, ¿qué salto equivale a d < f?',['BCS','BLT','BMI','BGT'],'Sin signo se mira C.'],
 ];
+// ---------- ejercicio de casa 2026-27 (taxi y aparcamiento) ----------
+const CASA_ASM=`METROSKM     EQU    1000
+SEGSHORA     EQU    3600
+VELLIMITE    EQU    120          * km/h
+
+             ORG    $5000
+COSTEINICIO  DS.W   1
+COSTEKM      DS.W   1
+COSTEHORA    DS.W   1
+COSTESUPL    DS.W   1
+VELCAMBIO    DS.W   1
+DISTANCIA    DS.W   1
+TIEMPO       DS.W   1
+VELOCIDAD    DS.W   1
+IMPORTE      DS.W   1
+TARIFA       DS.B   1
+SUPLEMENTO   DS.B   1
+PILA         DS.B   XXXX
+FINPILA
+
+             ORG    $400
+PRECIOINICIO DC.W   0,250,315,2000,3300   * 5 tarifas (cents)
+PRECIOKM     DC.W   0,130,150,130,0       * cents/km
+PRECIOHORA   DC.W   0,2500,2700,2500,0    * cents/h
+PRECIOSUPL   DC.W   0,670,720             * 3 suplementos (cents)
+
+PRINCIPAL    MOVE.B D0,TARIFA
+             MOVE.B D1,SUPLEMENTO
+             BSR    COSTES
+             CLR.W  TIEMPO
+             CLR.W  DISTANCIA
+             MOVE.L #1,D7
+BUCLE        JSR    UPDATE_VELOCIDAD     * espera 1 s y actualiza VELOCIDAD
+             BSR    CALCULO
+             JSR    CHECK_FIN_TRAYECTO   * D7 = 0 al terminar
+             TST.L  D7
+             BNE    BUCLE
+             JSR    GET_IMPORTE
+FINAL        BRA    FINAL
+
+COSTES       ADDA.L #-16,A7
+             MOVEM.L D0-D2/A0,(A7)
+             CLR.L  D0
+             CLR.L  D1
+             MOVE.B TARIFA,D0
+             LEA    PRECIOINICIO,A0
+             MOVE.W 0(A0,D0*2),D1
+             MOVE.W D1,COSTEINICIO
+             LEA    PRECIOKM,A0
+             MOVE.W 0(A0,D0*2),D1
+             MOVE.W D1,COSTEKM
+             LEA    PRECIOHORA,A0
+             MOVE.W 0(A0,D0*2),D2
+             MOVE.W D2,COSTEHORA
+             TST.W  D1
+             BEQ    SALTO_1
+             DIVU.L D1,D2
+             BRA    SALTO_2
+SALTO_1      MOVE.W #VELLIMITE,D2
+SALTO_2      MOVE.W D2,VELCAMBIO
+             MOVE.B SUPLEMENTO,D0
+             LEA    PRECIOSUPL,A0
+             MOVE.W 0(A0,D0*2),D1
+             MOVE.W D1,COSTESUPL
+             MOVEM.L (A7),D0-D2/A0
+             ADDA.L #16,A7
+             RTS
+
+CALCULO      ADDA.L #-12,A7
+             MOVEM  D0-D2,(A7)
+             MOVE.W VELOCIDAD,D0
+             CMP.L  VELCAMBIO,D0         * Punto M
+             BCS    SALTO_3
+             MULU.W #METROSKM,D0
+             MOVE.L #SEGSHORA,D1
+             DIVU.L D1,D0                * distancia en este segundo
+             MOVE.W DISTANCIA,D1
+             ADD.L  D0,D1                * distancia acumulada
+             MOVE.W D1,DISTANCIA
+             BRA    SALTO_4
+SALTO_3      MOVE.W TIEMPO,D0
+             ADDQ   #1,D0
+             MOVE.W D0,TIEMPO
+SALTO_4      CLR.L  D0
+             CLR.L  D1
+             MOVE.W COSTEINICIO,D0
+             MOVE.W COSTESUPL,D1
+             ADD.L  D1,D0
+             MOVE.W DISTANCIA,D1
+             MULU.W COSTEKM,D1
+             MOVE.L #METROSKM,D2
+             DIVU.L D2,D1                * coste por distancia
+             ADD.L  D1,D0
+             MOVE.W TIEMPO,D1
+             MULU.W COSTEHORA,D1
+             MOVE.L #SEGSHORA,D2
+             DIVU.L D2,D1                * coste por tiempo
+             ADD.L  D1,D0
+             MOVE.W D0,IMPORTE
+             MOVEM  (A7),D0-D2
+             ADDA.L #12,A7
+             RTS`;
+const CASA_C=`const int32_t t_tarifa[4] = {40,2400,24000,120000}; /* milésimas de euro */
+int32_t tiempos_in[200];                             /* segundos por plaza */
+
+int32_t calcula_coste(int32_t t_seg, int32_t *p_tarifa);
+int32_t calcula_prod(int32_t *a, int32_t *b, int16_t n);
+
+void main(void) {
+    int16_t n_vehiculo;
+    int32_t coste_estancia;
+    ...
+    coste_estancia = calcula_coste(tiempos_in[n_vehiculo], t_tarifa);
+    ...
+}
+
+/* Dado un tiempo (s) y la tabla de tarifas, devuelve el coste (cents) */
+int32_t calcula_coste(int32_t t_seg, int32_t *p_tarifas) {
+    int32_t aux[4];
+    int32_t t, coste;
+
+    aux[3] = t_seg / (3600 * 24 * 7);
+    t = t_seg % (3600 * 24 * 7);
+    aux[2] = t / (3600 * 24);
+    t = t % (3600 * 24);
+    aux[1] = t / 3600;
+    t = t % 3600;
+    aux[0] = t / 60;
+    if (aux[2] >= 5) {
+        aux[3] += 1;
+        aux[2] = 0;
+        aux[1] = 0;
+        aux[0] = 0;
+    } else if (aux[1] >= 10) {
+        aux[2] += 1;
+        aux[1] = 0;
+        aux[0] = 0;
+    }
+    coste = calcula_prod(aux, p_tarifas, 4) / 10;
+    return coste;
+}
+
+int32_t calcula_prod(int32_t *p_tiempos, int32_t *p_tarifas, int16_t n) {
+    int16_t i;
+    int32_t p = 0;
+    for (i = 0; i < n; i++) {
+        p += *(p_tiempos + i) * *(p_tarifas + i);
+    }
+    return p;
+}`;
+const UNIT=[['m','metros'],['km','kilómetros'],['s','segundos'],['kmh','km/h'],['ms','metros/segundo']];
+const STACK_FIG=`<div class="tablewrap" style="max-width:520px"><table>
+<tr><th>Dirección</th><th>Dir. pares (15–8)</th><th>Dir. impares (7–0)</th></tr>
+<tr><td class="mono">FINPILA − 20</td><td class="muted">libre</td><td class="muted">libre</td></tr>
+<tr><td class="mono">FINPILA − 18</td><td class="muted">libre</td><td class="muted">libre</td></tr>
+<tr><td class="mono"><strong>A7 →</strong> FINPILA − 16</td><td>D0 (31–24)</td><td>D0 (23–16)</td></tr>
+<tr><td class="mono">FINPILA − 14</td><td>D0 (15–8)</td><td>D0 (7–0)</td></tr>
+<tr><td class="mono">FINPILA − 12</td><td>D1 (31–24)</td><td>D1 (23–16)</td></tr>
+<tr><td class="mono">FINPILA − 10</td><td>D1 (15–8)</td><td>D1 (7–0)</td></tr>
+<tr><td class="mono">FINPILA − 8</td><td>D2 (31–24)</td><td>D2 (23–16)</td></tr>
+<tr><td class="mono">FINPILA − 6</td><td>D2 (15–8)</td><td>D2 (7–0)</td></tr>
+<tr><td class="mono">FINPILA − 4</td><td>PC retorno (31–24)</td><td>PC retorno (23–16)</td></tr>
+<tr><td class="mono">FINPILA − 2</td><td>PC retorno (15–8)</td><td>PC retorno (7–0)</td></tr>
+<tr><td class="mono">FINPILA</td><td class="muted">fuera de la pila</td><td class="muted">fuera de la pila</td></tr>
+</table></div>`;
+TABS.push({id:'casa',t:'Ejercicio casa',s:'Taxi (ASM) y parking (C)',intro:`<span class="eyebrow">Ejercicio 1-casa · curso 2026-27</span><h2>Taxi en ensamblador y aparcamiento en C</h2>
+ <p>Resolución del PDF <code>sdg1_ejercicio1_2026-2027_casa</code>. Cada pregunta tiene casillas para comprobar tu respuesta antes de abrir la solución.</p>
+ <p><strong>Ejercicio 1:</strong> <code>COSTES</code> fija los precios según <code>TARIFA</code> y <code>SUPLEMENTO</code>. Después <code>CALCULO</code> se ejecuta una vez por segundo y suma tiempo o distancia según <code>VELOCIDAD</code>. <strong>Ejercicio 2:</strong> <code>calcula_coste</code> parte la estancia en semanas, días, horas y minutos, y elige la opción más barata.</p>
+ <details class="solution"><summary>Listado del ejercicio 1 (taxi, ensamblador)</summary><div class="body">${code(CASA_ASM)}</div></details>
+ <details class="solution"><summary>Listado del ejercicio 2 (aparcamiento, C)</summary><div class="body">${code(CASA_C)}</div></details>`,ex:[
+ {title:'1.1 · Tamaño máximo de PILA',tag:'Ejercicio 1',gen(){ return {q:'La RAM mide 1 KB y empieza en <code>$5000</code>, donde están las variables (<code>ORG $5000</code>). ¿Qué valor máximo puede tener <code>XXXX</code>?',
+   code:`             ORG    $5000
+COSTEINICIO  DS.W   1      ; 9 variables DS.W
+...
+IMPORTE      DS.W   1
+TARIFA       DS.B   1      ; 2 variables DS.B
+SUPLEMENTO   DS.B   1
+PILA         DS.B   XXXX
+FINPILA`,
+   f:[{k:'v',l:'Bytes de variables',t:'int',a:20},{k:'p',l:'XXXX (decimal)',t:'int',a:1004},{k:'h',l:'XXXX ($)',t:'hex',a:'3EC'},{k:'f',l:'FINPILA ($)',t:'hex',a:'5400'}],
+   sol:`<p>La RAM va de <code>$5000</code> a <code>$53FF</code>, es decir, 1024 bytes. Las constantes de <code>ORG $400</code> y el código están en ROM y no ocupan RAM.</p>
+   <ul><li>9 variables <code>DS.W</code> = 18 bytes (<code>$5000–$5011</code>). <code>TARIFA</code> está en <code>$5012</code> y <code>SUPLEMENTO</code> en <code>$5013</code>. En total, <strong>20 bytes</strong>.</li>
+   <li><code>PILA</code> empieza en <code>$5014</code>, así que caben 1024 − 20 = <strong>1004 bytes = $3EC</strong>.</li>
+   <li><code>FINPILA</code> = <code>$5014 + $3EC</code> = <strong><code>$5400</code></strong>. Es la primera dirección fuera de la RAM, pero no pasa nada: la pila se decrementa antes de escribir, y el primer apilado de 4 bytes va a <code>$53FC</code>. Además, <code>$5400</code> es múltiplo de 4, así que la pila queda alineada.</li></ul>`}; }},
+ {title:'1.2 · Qué es VELCAMBIO',tag:'Ejercicio 1',gen(){ return {q:'Obtén la expresión de <code>VELCAMBIO</code> en <code>COSTES</code>, calcula su valor para cada tarifa y di para qué la usa <code>CALCULO</code>.',
+   code:`             LEA    PRECIOHORA,A0
+             MOVE.W 0(A0,D0*2),D2     ; D2 = PRECIOHORA[TARIFA]
+             TST.W  D1                ; D1 = PRECIOKM[TARIFA]
+             BEQ    SALTO_1
+             DIVU.L D1,D2             ; D2 = D2 / D1
+             BRA    SALTO_2
+SALTO_1      MOVE.W #VELLIMITE,D2
+SALTO_2      MOVE.W D2,VELCAMBIO
+...
+             MOVE.W VELOCIDAD,D0
+             CMP.L  VELCAMBIO,D0      ; VELOCIDAD − VELCAMBIO
+             BCS    SALTO_3           ; VELOCIDAD < VELCAMBIO`,
+   f:[{k:'t1',l:'VELCAMBIO, TARIFA=1',t:'int',a:19},{k:'t2',l:'VELCAMBIO, TARIFA=2',t:'int',a:18},{k:'t3',l:'VELCAMBIO, TARIFA=3',t:'int',a:19},{k:'t4',l:'VELCAMBIO, TARIFA=4',t:'int',a:120},
+      {k:'u',l:'Unidades de VELCAMBIO',t:'sel',o:UNIT,a:'kmh',w:1},{k:'b',l:'Si VELOCIDAD < VELCAMBIO se cobra por…',t:'sel',o:[['t','tiempo'],['d','distancia']],a:'t',w:1}],
+   sol:`<p><strong>VELCAMBIO = PRECIOHORA[TARIFA] / PRECIOKM[TARIFA]</strong>, con división entera. Si <code>PRECIOKM[TARIFA] = 0</code>, se usa <strong>VELLIMITE = 120</strong> para no dividir entre cero. Las unidades son (cents/h) / (cents/km) = <strong>km/h</strong>.</p>
+   <div class="tablewrap"><table><tr><th>TARIFA</th><th>PRECIOHORA</th><th>PRECIOKM</th><th>VELCAMBIO</th></tr>
+   <tr><td>0</td><td>0</td><td>0</td><td>120 (VELLIMITE)</td></tr><tr><td>1</td><td>2500</td><td>130</td><td>2500/130 = 19,2 → <strong>19</strong></td></tr>
+   <tr><td>2</td><td>2700</td><td>150</td><td><strong>18</strong></td></tr><tr><td>3</td><td>2500</td><td>130</td><td><strong>19</strong></td></tr><tr><td>4</td><td>0</td><td>0</td><td>120 (VELLIMITE)</td></tr></table></div>
+   <p><strong>Para qué sirve:</strong> es la velocidad a la que cobrar por tiempo y cobrar por distancia sale igual. En un segundo, por tiempo se cobra PRECIOHORA/3600 y por distancia v·PRECIOKM/3600. Las dos cantidades coinciden cuando v = PRECIOHORA/PRECIOKM. <code>CALCULO</code> compara <code>VELOCIDAD</code> con <code>VELCAMBIO</code> sin signo (<code>BCS</code>):</p>
+   <ul><li>Si <code>VELOCIDAD &lt; VELCAMBIO</code>, se va a <code>SALTO_3</code> y se suma 1 s a <code>TIEMPO</code>: se cobra por tiempo, que es lo más caro a esa velocidad.</li>
+   <li>Si <code>VELOCIDAD ≥ VELCAMBIO</code>, se suma la distancia de ese segundo a <code>DISTANCIA</code>: se cobra por distancia.</li></ul>
+   <p>Así, en cada segundo se cobra la opción mayor. Con las tarifas 0 y 4 (precio fijo), por debajo de 120 km/h solo sube <code>TIEMPO</code>, pero como <code>PRECIOHORA = 0</code> el importe no cambia.</p>
+   <p class="muted"><strong>Ojo, si se lee al pie de la letra:</strong> <code>CMP.L VELCAMBIO,D0</code> lee 4 bytes (<code>VELCAMBIO</code> y <code>DISTANCIA</code>), y <code>MOVE.W</code> no limpia la parte alta de D0 ni de D2 (antes de <code>DIVU.L</code>). La intención del ejercicio es comparar las dos velocidades, que es como se resuelve aquí.</p>`}; }},
+ {title:'1.3 · Pila en el punto M',tag:'Ejercicio 1',gen(){ return {q:'Al principio, <code>A7 = FINPILA</code>. ¿Qué hay en la pila y dónde apunta A7 cada vez que termina la instrucción del punto M?',
+   code:`BUCLE        JSR    UPDATE_VELOCIDAD
+             BSR    CALCULO            ; apila el PC de retorno (4 bytes)
+             JSR    CHECK_FIN_TRAYECTO ; <- dirección de retorno
+...
+CALCULO      ADDA.L #-12,A7
+             MOVEM  D0-D2,(A7)
+             MOVE.W VELOCIDAD,D0
+             CMP.L  VELCAMBIO,D0       ; Punto M`,
+   f:[{k:'n',l:'A7 = FINPILA − …',t:'int',a:16},{k:'a7',l:'Qué hay en (A7)',t:'sel',o:[['d0','D0'],['d2','D2'],['pc','PC de retorno'],['a0','A0']],a:'d0',w:1},
+      {k:'r',l:'Qué hay en FINPILA − 4',t:'sel',o:[['pc','PC de retorno'],['d0','D0'],['d2','D2'],['sr','SR']],a:'pc',w:1},
+      {k:'ret',l:'El PC de retorno apunta a…',t:'sel',o:[['chk','JSR CHECK_FIN_TRAYECTO'],['bsr','BSR CALCULO'],['upd','JSR UPDATE_VELOCIDAD'],['tst','TST.L D7']],a:'chk',w:1}],
+   sol:`<ul><li><code>BSR CALCULO</code> apila la dirección de retorno, que es la de la siguiente instrucción (<code>JSR CHECK_FIN_TRAYECTO</code>). A7 queda en FINPILA − 4.</li>
+   <li><code>ADDA.L #-12,A7</code> reserva 3 palabras largas: A7 queda en FINPILA − 16.</li>
+   <li><code>MOVEM D0-D2,(A7)</code> guarda el registro más bajo en la dirección más baja: D0 en A7, D1 en A7+4 y D2 en A7+8. <code>MOVEM</code> no modifica A7.</li>
+   <li><code>MOVE.W</code> y <code>CMP.L</code> no tocan la pila. En M, <strong>A7 = FINPILA − 16</strong>.</li></ul>
+   ${STACK_FIG}
+   <p>Es <strong>igual en todas las pasadas</strong>. Al final, <code>MOVEM (A7),D0-D2</code>, <code>ADDA.L #12,A7</code> y <code>RTS</code> devuelven A7 a FINPILA. <code>COSTES</code>, <code>UPDATE_VELOCIDAD</code> y <code>CHECK_FIN_TRAYECTO</code> también dejan la pila equilibrada. D0, D1 y D2 valen lo que tenían al llamar a <code>CALCULO</code>: en el byte bajo de D0 está <code>TARIFA</code> y en el de D1 <code>SUPLEMENTO</code>, si las rutinas externas no los cambian.</p>`}; }},
+ {title:'1.4 · Unidades de DISTANCIA',tag:'Ejercicio 1',gen(){ return {q:'<code>CALCULO</code> se ejecuta cada segundo y <code>VELOCIDAD</code> está en km/h. ¿En qué unidades está <code>DISTANCIA</code>?',
+   code:`             MULU.W #METROSKM,D0      ; VELOCIDAD × 1000
+             MOVE.L #SEGSHORA,D1
+             DIVU.L D1,D0             ; / 3600
+             MOVE.W DISTANCIA,D1
+             ADD.L  D0,D1
+             MOVE.W D1,DISTANCIA`,
+   f:[{k:'u',l:'Unidades de DISTANCIA',t:'sel',o:UNIT,a:'m',w:1},{k:'a',l:'Suma por segundo a 50 km/h',t:'int',a:13},{k:'b',l:'Suma por segundo a 10 km/h',t:'int',a:2}],
+   sol:`<p>D0 = VELOCIDAD · 1000 / 3600: [km/h] · [m/km] / [s/h] = <strong>m/s</strong>. Como <code>CALCULO</code> se ejecuta cada <strong>1 s</strong>, D0 es la distancia recorrida en ese segundo, en <strong>metros</strong>, y <code>DISTANCIA</code> acumula metros.</p>
+   <p>Se comprueba con el coste: <code>DISTANCIA × COSTEKM / METROSKM</code> = m · (cents/km) / (m/km) = cents. La división entera trunca: a 50 km/h se suman 50000/3600 = <strong>13 m</strong> (en realidad son 13,89) y a 10 km/h, <strong>2 m</strong> (en realidad, 2,78).</p>`}; }},
+ {title:'1.5 · Importe de un trayecto',tag:'Ejercicio 1',gen(){ return {q:'<code>TARIFA = 2</code> y <code>SUPLEMENTO = 1</code>. El taxi está parado 4 minutos, circula 8 minutos a 10 km/h y 3 minutos a 50 km/h. ¿Cuál es el importe total?',
+   f:[{k:'vc',l:'VELCAMBIO',t:'int',a:18},{k:'t',l:'TIEMPO final (s)',t:'int',a:720},{k:'d',l:'DISTANCIA final (m)',t:'int',a:2340},{k:'i',l:'IMPORTE (cents)',t:'int',a:1876}],
+   sol:`<p>Con la tarifa 2: COSTEINICIO = 315, COSTEKM = 150, COSTEHORA = 2700 y VELCAMBIO = 2700/150 = <strong>18 km/h</strong>. Con el suplemento 1: COSTESUPL = 670.</p>
+   <div class="tablewrap"><table><tr><th>Tramo</th><th>Segundos</th><th>¿v &lt; 18?</th><th>Efecto</th></tr>
+   <tr><td>Parado (0 km/h)</td><td>240</td><td>Sí, por tiempo</td><td>TIEMPO += 240</td></tr>
+   <tr><td>10 km/h</td><td>480</td><td>Sí, por tiempo</td><td>TIEMPO += 480 → <strong>720 s</strong></td></tr>
+   <tr><td>50 km/h</td><td>180</td><td>No, por distancia</td><td>180 × ⌊50000/3600⌋ = 180 × 13 = <strong>2340 m</strong></td></tr></table></div>
+   <ul><li>Fijo: 315 + 670 = 985</li>
+   <li>Distancia: 2340 × 150 / 1000 = 351000 / 1000 = <strong>351</strong></li>
+   <li>Tiempo: 720 × 2700 / 3600 = 1944000 / 3600 = <strong>540</strong></li></ul>
+   <p><strong>IMPORTE = 985 + 351 + 540 = 1876 céntimos = 18,76 €.</strong> Fíjate en que a 10 km/h se cobra por tiempo aunque el taxi se mueva. Sin el truncado de cada segundo, la distancia sería 2500 m (375 cents) y el total, 19,00 €.</p>`}; }},
+ {title:'1.6 · Importe máximo',tag:'Ejercicio 1',gen(){ return {q:'Teniendo en cuenta la tarificación y el tamaño de los datos (<code>TIEMPO</code>, <code>DISTANCIA</code> e <code>IMPORTE</code> son <code>DS.W</code>), ¿cuál es el importe máximo de un trayecto?',
+   f:[{k:'tm',l:'TIEMPO máx. (s)',t:'int',a:65535},{k:'dm',l:'DISTANCIA máx. (m)',t:'int',a:65535},{k:'ta',l:'TARIFA',t:'int',a:2},{k:'su',l:'SUPLEMENTO',t:'int',a:2},{k:'i',l:'IMPORTE máx. (cents)',t:'int',a:60016}],
+   sol:`<p><code>TIEMPO</code> y <code>DISTANCIA</code> se guardan con <code>MOVE.W</code>: valen como mucho <strong>65535</strong> (s y m) y, si se pasan, vuelven a empezar desde 0. El importe es máximo cuando las dos están en 65535 a la vez, con la tarifa y el suplemento más caros. Se usan <code>MULU</code>/<code>DIVU</code> y <code>BCS</code>, así que todo es sin signo.</p>
+   <div class="tablewrap"><table><tr><th>TARIFA</th><th>Inicio</th><th>Distancia 65535 × KM / 1000</th><th>Tiempo 65535 × HORA / 3600</th><th>Total + supl. 720</th></tr>
+   <tr><td>1</td><td>250</td><td>8519</td><td>45510</td><td>54999</td></tr>
+   <tr><td><strong>2</strong></td><td>315</td><td>9830</td><td>49151</td><td><strong>60016</strong></td></tr>
+   <tr><td>3</td><td>2000</td><td>8519</td><td>45510</td><td>56749</td></tr>
+   <tr><td>4</td><td>3300</td><td>0</td><td>0</td><td>4020</td></tr></table></div>
+   <p><strong>Máximo = 315 + 720 + 9830 + 49151 = 60016 cents = 600,16 €</strong> (TARIFA = 2, SUPLEMENTO = 2). Cabe en <code>IMPORTE</code>, que es un <code>DS.W</code> sin signo con máximo 65535, así que lo que limita es el tamaño de <code>TIEMPO</code> y <code>DISTANCIA</code>, no el de <code>IMPORTE</code>. Los productos intermedios (<code>MULU.W</code> de 16 × 16 bits = 32 bits) no desbordan.</p>`}; }},
+ {title:'2.1 · Qué significan aux y t_tarifa',tag:'Ejercicio 2',gen(){ const U=[['min','minutos'],['h','horas'],['d','días'],['sem','semanas'],['s','segundos']];
+   return {q:'Analiza <code>calcula_coste</code>: ¿a qué corresponde cada elemento de <code>aux</code> y de <code>t_tarifa</code>?',
+   code:`const int32_t t_tarifa[4] = {40,2400,24000,120000}; /* milésimas de euro */
+aux[3] = t_seg / (3600 * 24 * 7);   t = t_seg % (3600 * 24 * 7);
+aux[2] = t / (3600 * 24);           t = t % (3600 * 24);
+aux[1] = t / 3600;                  t = t % 3600;
+aux[0] = t / 60;`,
+   f:[{k:'a0',l:'aux[0]',t:'sel',o:U,a:'min'},{k:'a1',l:'aux[1]',t:'sel',o:U,a:'h'},{k:'a2',l:'aux[2]',t:'sel',o:U,a:'d'},{k:'a3',l:'aux[3]',t:'sel',o:U,a:'sem'},
+      {k:'pd',l:'Precio de un día (€)',t:'num',a:24,tol:.001},{k:'ph',l:'Precio de un minuto (cents)',t:'num',a:4,tol:.001}],
+   sol:`<p><code>aux</code> descompone la estancia: <strong>aux[3] = semanas</strong> completas, <strong>aux[2] = días</strong> (0–6), <strong>aux[1] = horas</strong> (0–23) y <strong>aux[0] = minutos</strong> (0–59). Los segundos sobrantes no se cobran.</p>
+   <p><code>t_tarifa</code> está en milésimas de euro y es el precio de cada unidad, con el mismo índice que <code>aux</code>:</p>
+   <div class="tablewrap"><table><tr><th>Índice</th><th>Valor</th><th>Significado</th><th>Equivale a</th></tr>
+   <tr><td>0</td><td>40</td><td>0,04 € por minuto</td><td>60 min = 2,40 € = 1 hora</td></tr>
+   <tr><td>1</td><td>2400</td><td>2,40 € por hora</td><td>10 h = 24 € = 1 día</td></tr>
+   <tr><td>2</td><td>24000</td><td>24 € por día</td><td>5 días = 120 € = 1 semana</td></tr>
+   <tr><td>3</td><td>120000</td><td>120 € por semana</td><td></td></tr></table></div>
+   <p>Esto explica los <code>if</code>. Con 5 días o más, la semana completa sale igual o más barata, así que se cobra 1 semana más y se borra el resto. Con 10 horas o más, el día completo sale igual o más barato, así que se cobra 1 día más y se borran horas y minutos. Es el «importe más ventajoso para el cliente». <code>calcula_prod</code> hace el producto escalar Σ aux[i]·t_tarifa[i], y el <code>/ 10</code> pasa de milésimas de euro a <strong>céntimos</strong>.</p>`}; }},
+ {title:'2.2 · Estancia de 600.000 s',tag:'Ejercicio 2',gen(){ return {q:'Con <code>t_seg = 600000</code>, ¿cuánto vale <code>aux</code> al final de <code>calcula_coste</code> y cuánto cuesta la estancia?',
+   f:[{k:'a0',l:'aux[0]',t:'int',a:0},{k:'a1',l:'aux[1]',t:'int',a:0},{k:'a2',l:'aux[2]',t:'int',a:0},{k:'a3',l:'aux[3]',t:'int',a:1},{k:'c',l:'coste (cents)',t:'int',a:12000}],
+   sol:`<ul><li>1 semana = 604800 s &gt; 600000, así que <code>aux[3] = 0</code> y t = 600000.</li>
+   <li>1 día = 86400 s: 600000 / 86400 = <strong>6</strong>, resto 81600, así que <code>aux[2] = 6</code>.</li>
+   <li>81600 / 3600 = <strong>22</strong>, resto 2400, así que <code>aux[1] = 22</code>.</li>
+   <li>2400 / 60 = <strong>40</strong>, así que <code>aux[0] = 40</code>. Antes de los <code>if</code> son 0 semanas, 6 días, 22 h y 40 min.</li>
+   <li>Como <code>aux[2] = 6 ≥ 5</code>, se cumple el primer <code>if</code>: <code>aux[3] = 1</code> y el resto pasa a 0.</li></ul>
+   <p><strong>Final: aux = {0, 0, 0, 1}</strong> (aux[0] … aux[3]). Producto: 1 × 120000 = 120000 milésimas. Con el <code>/ 10</code>: <strong>coste = 12000 céntimos = 120 €</strong>.</p>
+   <p class="muted">Sin el ajuste serían 6·24000 + 22·2400 + 40·40 = 198400 milésimas, es decir, 198,40 €.</p>`}; }},
+ {title:'2.3 · coste por referencia',tag:'Ejercicio 2',gen(){ return {q:'¿Qué hay que cambiar si <code>coste</code> se pasa por referencia a <code>calcula_coste</code>?',
+   f:[{k:'p',l:'Nuevo prototipo',t:'sel',w:1,o:[['a','void calcula_coste(int32_t t_seg, int32_t *p_tarifas, int32_t *p_coste)'],['b','int32_t calcula_coste(int32_t t_seg, int32_t *p_tarifas, int32_t coste)'],['c','void calcula_coste(int32_t t_seg, int32_t *p_tarifas, int32_t &p_coste)'],['d','int32_t *calcula_coste(int32_t t_seg, int32_t *p_tarifas)']],a:'a'},
+      {k:'l',l:'Asignación dentro de la función',t:'sel',w:1,o:[['a','*p_coste = calcula_prod(aux, p_tarifas, 4) / 10;'],['b','p_coste = calcula_prod(aux, p_tarifas, 4) / 10;'],['c','&p_coste = calcula_prod(aux, p_tarifas, 4) / 10;'],['d','return calcula_prod(aux, p_tarifas, 4) / 10;']],a:'a'},
+      {k:'m',l:'Llamada en main',t:'sel',w:1,o:[['a','calcula_coste(tiempos_in[n_vehiculo], t_tarifa, &coste_estancia);'],['b','coste_estancia = calcula_coste(tiempos_in[n_vehiculo], t_tarifa, coste_estancia);'],['c','calcula_coste(tiempos_in[n_vehiculo], t_tarifa, *coste_estancia);']],a:'a'}],
+   sol:`<p>La función recibe un <strong>puntero</strong> a la variable del llamante y escribe el resultado a través de él. Ya no devuelve nada (<code>void</code>) y desaparece la variable local <code>coste</code>:</p>
+   ${code(`/* Prototipo */
+void calcula_coste(int32_t t_seg, int32_t *p_tarifas, int32_t *p_coste);
+
+void calcula_coste(int32_t t_seg, int32_t *p_tarifas, int32_t *p_coste) {
+    int32_t aux[4];
+    int32_t t;                       /* 'coste' ya no hace falta */
+    ...                              /* el cálculo de aux no cambia */
+    *p_coste = calcula_prod(aux, p_tarifas, 4) / 10;
+}                                    /* sin return */
+
+/* En main */
+calcula_coste(tiempos_in[n_vehiculo], t_tarifa, &coste_estancia);`)}
+   <p>En C no existe <code>int32_t &amp;x</code>, que es una referencia de C++. Por referencia significa pasar la dirección con <code>&amp;</code> y acceder con <code>*</code>. Si se escribe <code>p_coste = …</code> sin <code>*</code>, solo cambia la copia local del puntero.</p>`}; }},
+]});
 TABS.push({id:'test',t:'Test rápido',s:'Conceptos',quiz:1});
 const P2={OFF,icrValue,vectorAddr,pivrFrom,orderFromIcr1,pitr,a7After,tmr,tmrDecode,tIrq,pwcr,fPwm,ckslClosest,ckslAbove,xcr,xcrDecode,frameLen,frameBits,cmpFlags,BR,precio,cadena,TABS,QUIZ,check};
 window.P2=P2;
